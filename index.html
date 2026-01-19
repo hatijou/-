@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<title>ブラウザで遊べるオセロ（CPU対戦）</title>
+<style>
+:root{--p1:#000000;--p2:#ffffff;--cell:#0a4;--cellHover:#0c6;--board:#0b5}
+body{font-family:system-ui;background:#f4f6f8;margin:0;padding:24px;display:flex;flex-direction:column;align-items:center}
+h1{margin-bottom:12px}
+#screen{margin-top:16px}
+#status{margin-bottom:16px;font-size:16px}
+#board{display:grid;grid-template-columns:repeat(8,48px);grid-template-rows:repeat(8,48px);gap:2px;background:var(--board);padding:4px;border-radius:8px;perspective:800px}
+.cell{width:48px;height:48px;background:var(--cell);display:flex;align-items:center;justify-content:center;cursor:pointer}
+.cell:hover{background:var(--cellHover)}
+.cell.guide{box-shadow:inset 0 0 0 3px rgba(255,255,255,.7)}
+.disc{width:36px;height:36px;border-radius:50%;position:relative;transform-style:preserve-3d;transition:transform .4s ease}
+.disc.flipping{transform:rotateY(180deg)}
+.face{position:absolute;inset:0;border-radius:50%;backface-visibility:hidden}
+
+/* デザインバリエーション */
+.face.flat{box-shadow:none}
+.face.gloss{box-shadow:inset -4px -4px 6px rgba(0,0,0,.35),inset 3px 3px 5px rgba(255,255,255,.5)}
+.face.metal{background:linear-gradient(145deg,#ddd,#666)}
+.face.neon{box-shadow:0 0 8px currentColor, inset 0 0 6px currentColor}
+.face.marble{background:radial-gradient(circle at 30% 30%,#fff,#bbb)}
+.face.shadow{box-shadow:0 6px 10px rgba(0,0,0,.6)}
+
+.front.p1,.back.p1{background:var(--p1);color:var(--p1)}
+.front.p2,.back.p2{background:var(--p2);color:var(--p2);border:1px solid #ccc}
+.back{transform:rotateY(180deg)}
+
+button{padding:10px 20px;margin:4px}
+select,input[type=color]{padding:6px;margin:6px}
+.preview{display:flex;gap:12px;align-items:center;margin:12px}
+.preview .disc{width:28px;height:28px}
+</style>
+</head>
+<body>
+<h1>オセロ</h1>
+<div id="screen"></div>
+<script>
+const SIZE=8,EMPTY=0,BLACK=1,WHITE=-1;
+let board,currentPlayer,humanPlayer,cpuLevel=1;
+let theme={cell:'#0a4',cellHover:'#0c6',board:'#0b5',disc:'flat'};
+const screenEl=document.getElementById('screen');
+
+function showStartScreen(){
+ screenEl.innerHTML=`
+ <p>設定を選択</p>
+ <div>CPU強さ:
+  <select id=level>
+   <option value=1>弱い</option>
+   <option value=2>普通</option>
+   <option value=3>強い</option>
+  </select>
+ </div>
+ <div>盤面テーマ:
+  <select id=boardTheme onchange=updatePreview()>
+   <option value=green>グリーン</option>
+   <option value=dark>ダーク</option>
+   <option value=wood>ウッド</option>
+  </select>
+ </div>
+ <div>駒デザイン:
+  <select id=discTheme onchange=updatePreview()>
+   <option value=flat>フラット</option>
+   <option value=gloss>グロス</option>
+   <option value=metal>メタル</option>
+   <option value=neon>ネオン</option>
+   <option value=marble>マーブル</option>
+   <option value=shadow>シャドウ</option>
+  </select>
+ </div>
+ <div>駒の色:</div>
+ <div>
+  あなた: <input type=color id=p1color value="#000000" onchange=updatePreview()>
+  CPU: <input type=color id=p2color value="#ffffff" onchange=updatePreview()>
+ </div>
+ <div class=preview id=preview>
+  <div class=disc><div class="face front p1"></div></div>
+  <span>vs</span>
+  <div class=disc><div class="face front p2"></div></div>
+ </div>
+ <button onclick="startGame(${BLACK})">黒（あなた）</button>
+ <button onclick="startGame(${WHITE})">白（あなた）</button>`;
+ updatePreview();
+}
+
+function updatePreview(){
+ const bt=document.getElementById('boardTheme').value;
+ const dt=document.getElementById('discTheme').value;
+ const c1=document.getElementById('p1color').value;
+ const c2=document.getElementById('p2color').value;
+
+ if(bt==='dark')Object.assign(theme,{cell:'#222',cellHover:'#333',board:'#111'});
+ else if(bt==='wood')Object.assign(theme,{cell:'#8b5a2b',cellHover:'#a46b3c',board:'#6f4518'});
+ else Object.assign(theme,{cell:'#0a4',cellHover:'#0c6',board:'#0b5'});
+
+ theme.disc=dt;
+ document.documentElement.style.setProperty('--cell',theme.cell);
+ document.documentElement.style.setProperty('--cellHover',theme.cellHover);
+ document.documentElement.style.setProperty('--board',theme.board);
+ document.documentElement.style.setProperty('--p1',c1);
+ document.documentElement.style.setProperty('--p2',c2);
+
+ document.querySelectorAll('.preview .face').forEach(f=>{
+   const isP1=f.classList.contains('p1');
+   f.className=`face front ${isP1?'p1':'p2'} ${theme.disc}`;
+ });
+}
+
+function startGame(p){
+ humanPlayer=p;
+ cpuLevel=+document.getElementById('level').value;
+ initBoard();renderGame();if(currentPlayer!==humanPlayer)setTimeout(cpuMove,500)
+}
+
+function renderGame(){screenEl.innerHTML='<div id=status></div><div id=board></div><button onclick="showStartScreen()">タイトルへ戻る</button>';render()}
+
+function initBoard(){board=Array.from({length:SIZE},()=>Array(SIZE).fill(EMPTY));board[3][3]=WHITE;board[3][4]=BLACK;board[4][3]=BLACK;board[4][4]=WHITE;currentPlayer=BLACK}
+
+function render(){
+ const boardEl=document.getElementById('board');
+ const statusEl=document.getElementById('status');
+ boardEl.innerHTML='';
+ const guides=currentPlayer===humanPlayer?getAllValidMoves(currentPlayer):[];
+ const guideSet=new Set(guides.map(m=>`${m.x},${m.y}`));
+ for(let y=0;y<SIZE;y++)for(let x=0;x<SIZE;x++){
+  const cell=document.createElement('div');cell.className='cell';
+  if(board[y][x]===EMPTY&&guideSet.has(`${x},${y}`))cell.classList.add('guide');
+  cell.onclick=()=>handleMove(x,y);
+  if(board[y][x]!==EMPTY){
+    const disc=document.createElement('div');disc.className='disc';
+    const f=document.createElement('div');const b=document.createElement('div');
+    const cls=board[y][x]===humanPlayer?'p1':'p2';
+    f.className=`face front ${cls} ${theme.disc}`;
+    b.className=`face back ${cls} ${theme.disc}`;
+    disc.append(f,b);cell.appendChild(disc);
+  }
+  boardEl.appendChild(cell);
+ }
+ statusEl.textContent=`${currentPlayer===BLACK?'黒':'白'}の番 | 黒:${count(BLACK)} 白:${count(WHITE)}`;
+}
+
+function handleMove(x,y){if(currentPlayer!==humanPlayer||board[y][x]!==EMPTY)return;const f=getFlips(x,y,currentPlayer);if(!f.length)return;doMove(x,y,currentPlayer,f)}
+
+function cpuMove(){const m=getAllValidMoves(currentPlayer);if(!m.length){nextTurn();return}let mv;if(cpuLevel===1)mv=m[Math.random()*m.length|0];else if(cpuLevel===2)mv=m.sort((a,b)=>b.flips.length-a.flips.length)[0];else mv=m.sort((a,b)=>evalMove(b)-evalMove(a))[0];doMove(mv.x,mv.y,currentPlayer,mv.flips)}
+
+function evalMove(m){let s=m.flips.length;if((m.x===0||m.x===7)&&(m.y===0||m.y===7))s+=10;return s}
+
+function doMove(x,y,p,f){board[y][x]=p;render();const boardEl=document.getElementById('board');let max=0;f.forEach(([fx,fy],i)=>{const d=i*80;max=Math.max(max,d);setTimeout(()=>{board[fy][fx]=p;const idx=fy*SIZE+fx;const disc=boardEl.children[idx].querySelector('.disc');if(disc)disc.classList.add('flipping');render()},d)});setTimeout(nextTurn,max+400)}
+
+function nextTurn(){currentPlayer=-currentPlayer;if(!hasMove(currentPlayer)){currentPlayer=-currentPlayer;if(!hasMove(currentPlayer)){endGame();return}}render();if(currentPlayer!==humanPlayer)setTimeout(cpuMove,500)}
+
+function getAllValidMoves(p){const r=[];for(let y=0;y<SIZE;y++)for(let x=0;x<SIZE;x++)if(board[y][x]===EMPTY){const f=getFlips(x,y,p);if(f.length)r.push({x,y,flips:f})}return r}
+function getFlips(x,y,p){const d=[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];let r=[];for(const[dx,dy]of d){let cx=x+dx,cy=y+dy,tmp=[];while(cx>=0&&cx<SIZE&&cy>=0&&cy<SIZE){if(board[cy][cx]===-p)tmp.push([cx,cy]);else if(board[cy][cx]===p){r=r.concat(tmp);break}else break;cx+=dx;cy+=dy}}return r}
+function hasMove(p){return getAllValidMoves(p).length>0}
+function count(p){return board.flat().filter(v=>v===p).length}
+
+function endGame(){const b=count(BLACK),w=count(WHITE);let r='引き分け';if(b>w)r='黒の勝ち';if(w>b)r='白の勝ち';document.getElementById('status').textContent=`ゲーム終了 | 黒:${b} 白:${w} → ${r}`}
+
+showStartScreen();
+</script>
+</body>
+</html>
